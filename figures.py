@@ -6,7 +6,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from analyze import GEMMA, MODELS, ROOT, counts, load, summarize
+from analyze import contrasts, counts, summarize
+from inputs import MODELS, ROOT, load
 
 INK = "#102a43"
 GREEN = "#096f68"
@@ -66,44 +67,60 @@ def order(groups):
     plt.close(fig)
 
 
-def conflict(groups):
-    fig, ax = plt.subplots(figsize=(7, 2.7))
-    labels = ["No swap", "Blocks 1–20", "Blocks 21–40", "Blocks 41–60"]
-    left = np.zeros(4)
-    for result, label, color in [
-        ("target", "Original city", BLUE),
-        ("alternate", "Other city", GREEN),
-        ("unclear", "Unclear", "#dce5eb"),
-    ]:
-        values = [
-            counts(groups["conflict", GEMMA, "conflict", 9, 5, mode, 1])[result]
-            for mode in ["all", "label0", "label1", "label2"]
-        ]
-        ax.barh(range(4), values, left=left, color=color, label=label, height=0.7)
-        for i, v in enumerate(values):
-            if v:
-                ax.text(
-                    left[i] + v / 2,
-                    i,
-                    str(v),
-                    ha="center",
-                    va="center",
-                    color=INK if result == "unclear" else "white",
-                )
-        left += values
-    ax.set_yticks(range(4), labels)
-    ax.invert_yaxis()
-    ax.set_xlim(0, 24)
-    ax.set_xticks([])
-    ax.tick_params(length=0, pad=9, colors=INK)
-    ax.spines[:].set_visible(False)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0), ncol=3, frameon=False)
-    fig.savefig(OUT / "conflict.png", dpi=180, bbox_inches="tight", pad_inches=0.18)
+def swap():
+
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.4), sharex=True)
+    for i, (tag, title) in enumerate(
+        [("gemma", "Gemma 4 31B"), ("qwen", "Qwen3.8 27B")]
+    ):
+        ax = axes[i]
+        rows = {name: x for kind, name, x in contrasts(MODELS[i]) if kind == "city"}
+        draws = np.random.default_rng(42).integers(0, 20, (10000, 20))
+        for y, key in enumerate(
+            ["context", "swap other positions", "swap first newline", "style"]
+        ):
+            x = rows[key] * 100
+            a, b = np.percentile(x[draws].mean(axis=1), [2.5, 97.5])
+            color = GREEN if x.mean() > 0 else BLUE
+            ax.plot([a, b], [y, y], color=color, lw=2.5)
+            ax.scatter(x.mean(), y, color=color, s=47, zorder=4)
+            ax.text(
+                x.mean(),
+                y + 0.21,
+                f"{x.mean():+.1f}",
+                ha="center",
+                color=INK,
+                fontsize=9,
+            )
+        ax.axvline(0, color="#98aabc", lw=1, zorder=0)
+        ax.set_ylim(-0.45, 3.6)
+        ax.set_xlim(-85, 85)
+        ax.set_xticks([-75, -50, -25, 0, 25, 50, 75])
+        ax.set_yticks(
+            range(4),
+            [
+                "Context instead of style",
+                "Swap other eight positions",
+                "Swap first newline",
+                "Full transfer",
+            ]
+            if not i
+            else [],
+        )
+        ax.set_title(title, pad=12, color=INK, weight="bold")
+        ax.spines[:].set_visible(False)
+        ax.tick_params(length=0, pad=7, labelsize=9, colors=INK)
+    fig.supxlabel(
+        "Mean change in probability of the stated city, task last minus task first (percentage points)",
+        fontsize=10,
+        color=INK,
+    )
+    fig.subplots_adjust(left=0.24, bottom=0.20, top=0.86, wspace=0.10)
+    fig.savefig(OUT / "swap.png", dpi=155, bbox_inches="tight", pad_inches=0.17)
     plt.close(fig)
 
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
-    groups, _ = summarize(load())
-    order(groups)
-    conflict(groups)
+    order(summarize(load()))
+    swap()

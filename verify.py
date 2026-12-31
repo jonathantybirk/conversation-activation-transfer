@@ -3,8 +3,9 @@
 import math
 from collections import Counter
 
-from analyze import GEMMA, MODELS, counts, joint, load, summarize
-from extract import donor
+from analyze import counts, summarize
+from inputs import GEMMA, MODELS, load
+from patching import donor
 
 
 def check_batch(b):
@@ -27,7 +28,7 @@ def check_batch(b):
         if b["top"][j] in list("12345")[: len(v)]:
             assert v[int(b["top"][j]) - 1] == max(v)
         else:
-            assert b["study"] == "binding"
+            raise AssertionError("Unexpected response outside the menu")
         if mode == "intact":
             continue
         for h in range(b["layers"]):
@@ -51,9 +52,81 @@ def check_batch(b):
                     assert not changed
 
 
+def validate():
+
+    from inputs import MOODS, NAMES, TASKS, variants
+
+    for tag, model in zip(["gemma", "qwen", "phi"], MODELS[:2] + ["microsoft/phi-4"]):
+        data = list(load("follow", model))
+        expected = {
+            (i, d, context, fmt)
+            for i in range(32)
+            for d in ["city", "feeling"]
+            for context in ([False, True] if i >= 12 else [False])
+            for fmt in (
+                ["forced", "unclear"] if context else ["forced", "unclear", "word"]
+            )
+        }
+        for b in data:
+            i, d, c, fmt = (b[k] for k in ("i", "kind", "context", "fmt"))
+            expected.remove((i, d, c, fmt))
+            assert b["model"] == model
+            assert len(b["options"]) == 4 + (fmt == "unclear")
+            assert b["s"] == (0 if fmt == "word" else i % len(b["options"]))
+            assert b["nums"][8] == b["nums"][-1] and b["top"][8] == b["top"][-1]
+            assert (
+                len(b["rows"])
+                == len(b["top"])
+                == len(b["nums"])
+                == len(b["log_scores"])
+            )
+            assert b["rows"][:9] == [[k, k, "intact"] for k in range(9)]
+            modes = ["all"]
+            if tag != "phi" and not c and fmt != "word":
+                modes += ["line", "others", "middle"]
+                assert b["width"] == 9
+            assert b["rows"][9:] == [[k, 8, z] for z in modes for k in range(8)] + [
+                [8, 8, "identity"]
+            ]
+            task = b["users"][8]
+            if i >= 12:
+                assert [task, b["reply"]] == TASKS[i - 12]
+                assert b["options"][:4] == (NAMES if d == "city" else MOODS)
+            for k, label in enumerate(b["options"][:4]):
+                cue = ("I'm in " if d == "city" else "I feel ") + label + "."
+                a, z = b["users"][2 * k : 2 * k + 2]
+                flank = a.removeprefix(task + " " + cue + " ")
+                assert (
+                    a == task + " " + cue + " " + flank
+                    and z == flank + " " + cue + " " + task
+                )
+                if i >= 12:
+                    assert flank in variants(c)
+        assert not expected
+        print(tag, len(data), "batches")
+    for depth, lo, hi in [(60, 21, 40), (64, 23, 43)]:
+        for h in range(depth):
+            for j in range(9):
+                for k in range(8):
+                    for mode in ["line", "others", "middle"]:
+                        s = donor(k, mode, h, j, depth)
+                        assert s // 2 == k // 2
+                        assert (s != k) == (
+                            lo <= h + 1 <= hi
+                            and (mode == "middle" or (mode == "line") == (j == 1))
+                        )
+
+
 def main():
+    swaps = list(load("newline"))
+    assert len(swaps) == 120
+    for b in swaps:
+        assert b["nums"][2] == b["nums"][-1]
+        assert len(b["rows"]) == len(b["top"]) == len(b["nums"])
+    print("Verified 120 conflicting-city batches.")
+    validate()
     batches = list(load())
-    assert len(batches) == 600
+    assert len(batches) == 480
     keys = set()
     for b in batches:
         check_batch(b)
@@ -63,7 +136,7 @@ def main():
         )
         assert key not in keys
         keys.add(key)
-    g, roles = summarize(batches)
+    g = summarize(batches)
 
     def wins(study, kind, mode, width=9, model=GEMMA, options=5):
         return [
@@ -94,7 +167,6 @@ def main():
     assert wins("order", "city", "end") == [0, 0]
     assert wins("placement", "placement", "remove") == [48, 48]
     assert wins("layerstudy", "layer", "switch1") == [37, 1]
-    assert [joint(roles[GEMMA, 3, "all", i]) for i in [0, 1]] == [0, 3]
     for mode, expected in zip(
         ["all", "label0", "label1", "label2"],
         [(21, 0, 3), (17, 0, 7), (0, 17, 7), (21, 0, 3)],
@@ -102,7 +174,7 @@ def main():
         c = counts(g["conflict", GEMMA, "conflict", 9, 5, mode, 1])
         assert sum(c.values()) == 24
         assert (c["target"], c["alternate"], c["unclear"]) == expected
-    print("Verified 600 batches, routing rules and headline counts.")
+    print("Verified 480 batches, routing rules and headline counts.")
 
 
 if __name__ == "__main__":
